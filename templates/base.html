@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}WG Panel{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    {% block head %}{% endblock %}
+</head>
+<body>
+    {% if session.logged_in %}
+    <nav class="navbar">
+        <div class="nav-brand">🔒 WG Panel</div>
+        <div class="nav-links">
+            <a href="/">仪表盘</a>
+            <span class="nav-user">
+                {{ session.username }}
+                {% if session.role == 'admin' %}
+                <span class="badge badge-admin">管理员</span>
+                {% else %}
+                <span class="badge badge-user">用户</span>
+                {% endif %}
+            </span>
+            <a href="/logout">退出</a>
+        </div>
+    </nav>
+    {% endif %}
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        WireGuard Management Panel
+    </footer>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>

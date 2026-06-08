@@ -1,0 +1,545 @@
+{% extends "base.html" %}
+{% block title %}仪表盘 - WG Panel{% endblock %}
+{% block content %}
+
+<div class="dashboard-header">
+    <h1>📊 网络状态</h1>
+    <div class="stats-bar">
+        <div class="stat-card">
+            <span class="stat-value">{{ total }}</span>
+            <span class="stat-label">总用户</span>
+        </div>
+        <div class="stat-card online">
+            <span class="stat-value">{{ online }}</span>
+            <span class="stat-label">在线</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-value">{{ total_rx }}</span>
+            <span class="stat-label">总下载</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-value">{{ total_tx }}</span>
+            <span class="stat-label">总上传</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-value">{{ subnet }}</span>
+            <span class="stat-label">子网</span>
+        </div>
+    </div>
+</div>
+
+{% if is_admin %}
+<!-- ==================== 管理员视图 ==================== -->
+<div class="section">
+    <div class="section-header">
+        <h2>👥 所有用户</h2>
+        <div class="section-actions">
+            <button class="btn btn-sm" onclick="runLatencyTest()" id="testBtn">🔍 测试延迟</button>
+            <button class="btn btn-primary" onclick="showAddModal()">+ 添加用户</button>
+        </div>
+    </div>
+    <div id="testResult" class="result-box" style="display:none; margin-bottom: 12px;"></div>
+
+    <div class="peer-grid" id="peerGrid">
+        {% for peer in peers %}
+        <div class="peer-card {% if peer.online %}online{% else %}offline{% endif %}" id="peer-{{ peer.name }}">
+            <div class="peer-status">
+                <span class="status-dot {% if peer.online %}on{% else %}off{% endif %}"></span>
+                {{ '在线' if peer.online else '离线' }}
+            </div>
+            <h3 class="peer-name">{{ peer.name }}</h3>
+            <div class="peer-info">
+                <div class="info-row">
+                    <span class="info-label">IP</span>
+                    <span class="info-value">{{ peer.ip }}</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">端点</span>
+                    <span class="info-value">{{ peer.endpoint }}</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">握手</span>
+                    <span class="info-value">{{ peer.handshake_ago }}</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">延迟</span>
+                    <span class="info-value">
+                        {% if peer.latency_ms is not none %}{{ peer.latency_ms }} ms
+                        {% if peer.method %}<span class="method-badge method-{{ peer.method }}">{{ peer.method }}</span>{% endif %}
+                        {% else %}N/A{% endif %}
+                    </span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">下载</span>
+                    <span class="info-value">{{ peer.rx_bytes | fmt_bytes }}</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">上传</span>
+                    <span class="info-value">{{ peer.tx_bytes | fmt_bytes }}</span>
+                </div>
+            </div>
+            <div class="peer-actions">
+                {% if peer.token %}
+                <button class="btn btn-sm" onclick="showInvite('{{ peer.name }}', '{{ peer.token }}')">📋 邀请</button>
+                {% endif %}
+                <button class="btn btn-sm btn-qr" onclick="window.open('/join/{{ peer.token }}')">📱 配置页</button>
+                <button class="btn btn-sm btn-danger" onclick="deletePeer('{{ peer.name }}')">🗑 删除</button>
+            </div>
+        </div>
+        {% endfor %}
+        {% if not peers %}
+        <div class="empty-state">
+            <p>暂无用户，点击右上角「添加用户」开始</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- 添加用户 Modal -->
+<div id="addModal" class="modal" style="display:none">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>添加新用户</h3>
+            <span class="modal-close" onclick="closeModal('addModal')">&times;</span>
+        </div>
+        <form id="addForm" onsubmit="addPeer(event)">
+            <div class="form-group">
+                <label for="peerName">用户名</label>
+                <input type="text" id="peerName" placeholder="例如: 小明" required autofocus>
+                <small>支持中文、英文、数字</small>
+            </div>
+            <div id="addResult" class="result-box" style="display:none"></div>
+            <div class="form-actions">
+                <button type="button" class="btn" onclick="closeModal('addModal')">取消</button>
+                <button type="submit" class="btn btn-primary">创建</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 邀请 Modal -->
+<div id="inviteModal" class="modal" style="display:none">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3>📋 邀请好友</h3>
+            <span class="modal-close" onclick="closeModal('inviteModal')">&times;</span>
+        </div>
+        <div id="inviteContent">
+            <p>用户: <strong id="invitePeerName"></strong></p>
+            <div class="form-group">
+                <label>邀请链接</label>
+                <div class="input-copy">
+                    <input type="text" id="inviteLink" readonly>
+                    <button class="btn btn-sm" onclick="copyInviteLink()">复制</button>
+                </div>
+            </div>
+            <small>将链接发送给好友，好友打开后即可获取配置文件</small>
+        </div>
+    </div>
+</div>
+
+<!-- 网络设置面板 -->
+<div class="section">
+    <div class="section-header">
+        <h2>⚙️ 网络系统设置</h2>
+    </div>
+    <div class="network-settings">
+        <div class="setting-row">
+            <div class="setting-info">
+                <strong>IP 转发</strong>
+                <span class="setting-desc" id="fwdStatus">加载中...</span>
+            </div>
+            <button class="btn btn-sm" id="btnToggleFwd" onclick="toggleIpForward()">检查中...</button>
+        </div>
+        <div class="setting-row">
+            <div class="setting-info">
+                <strong>Peer 间通信</strong>
+                <span class="setting-desc">添加 iptables FORWARD 规则以允许 peer 间互访</span>
+            </div>
+            <button class="btn btn-sm btn-primary" id="btnFixFwd" onclick="fixForward()">🔧 一键修复</button>
+        </div>
+        <div id="networkResult" class="result-box" style="display:none; margin-top: 12px;"></div>
+    </div>
+    <details class="network-details">
+        <summary>📋 查看详细网络状态</summary>
+        <div class="detail-box" id="networkDetail">
+            <button class="btn btn-sm" onclick="loadNetworkDetail()" style="margin:8px 0;">加载详情</button>
+            <button class="btn btn-sm" onclick="loadSecurityLog()" style="margin:8px 0;">🛡 安全日志</button>
+            <div id="securityLogBox" style="display:none; margin-top:8px;"></div>
+        </div>
+    </details>
+</div>
+
+<!-- 数据库管理面板 -->
+<div class="section">
+    <div class="section-header">
+        <h2>🗄 数据库管理</h2>
+    </div>
+    <div class="network-settings">
+        <div class="setting-row">
+            <div class="setting-info">
+                <strong>导出数据库</strong>
+                <span class="setting-desc">下载 users.json + peers.json 备份</span>
+            </div>
+            <a href="/api/admin/db/export" class="btn btn-sm btn-primary">📥 导出</a>
+        </div>
+        <div class="setting-row">
+            <div class="setting-info">
+                <strong>导入数据库</strong>
+                <span class="setting-desc">从 JSON 文件恢复数据（会覆盖当前数据）</span>
+            </div>
+            <form id="importForm" enctype="multipart/form-data" style="display:flex; gap:6px;">
+                <input type="file" id="importFile" accept=".json" style="font-size:0.85em;">
+                <button type="button" class="btn btn-sm btn-danger" onclick="importDatabase()">📤 导入</button>
+            </form>
+        </div>
+        <div id="dbResult" class="result-box" style="display:none; margin-top: 8px;"></div>
+    </div>
+</div>
+
+{% else %}
+<!-- ==================== 普通用户视图 ==================== -->
+<div class="section">
+    <div class="section-header">
+        <h2>🌐 网络概况</h2>
+    </div>
+
+    <div class="user-overview">
+        <div class="info-card">
+            <div class="info-card-icon">🟢</div>
+            <div class="info-card-body">
+                <div class="info-card-value">{{ online }} 人在线</div>
+                <div class="info-card-label">共 {{ total }} 个节点</div>
+            </div>
+        </div>
+        {% if online_ips %}
+        <div class="online-ips-box">
+            <h4>在线节点 IP</h4>
+            <div class="ip-tags">
+                {% for ip in online_ips %}
+                <span class="ip-tag">{{ ip }}</span>
+                {% endfor %}
+            </div>
+        </div>
+        {% else %}
+        <div class="empty-state" style="padding: 24px;">
+            <p>😴 当前无人在线</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% if current_user_peer %}
+<div class="section">
+    <div class="section-header">
+        <h2>🔌 我的节点</h2>
+    </div>
+    <div class="peer-card {% if current_user_peer.online %}online{% else %}offline{% endif %}">
+        <div class="peer-status">
+            <span class="status-dot {% if current_user_peer.online %}on{% else %}off{% endif %}"></span>
+            {{ '在线' if current_user_peer.online else '离线' }}
+        </div>
+        <h3 class="peer-name">{{ current_user_peer.name }}</h3>
+        <div class="peer-info">
+            <div class="info-row">
+                <span class="info-label">IP</span>
+                <span class="info-value">{{ current_user_peer.ip }}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">端点</span>
+                <span class="info-value">{{ current_user_peer.endpoint }}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">握手</span>
+                <span class="info-value">{{ current_user_peer.handshake_ago }}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">延迟</span>
+                <span class="info-value">
+                    {% if current_user_peer.latency_ms is not none %}{{ current_user_peer.latency_ms }} ms
+                    {% if current_user_peer.method %}<span class="method-badge method-{{ current_user_peer.method }}">{{ current_user_peer.method }}</span>{% endif %}
+                    {% else %}N/A{% endif %}
+                </span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">下载</span>
+                <span class="info-value">{{ current_user_peer.rx_bytes | fmt_bytes }}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">上传</span>
+                <span class="info-value">{{ current_user_peer.tx_bytes | fmt_bytes }}</span>
+            </div>
+        </div>
+        <div class="peer-actions">
+            <button class="btn btn-primary btn-sm" onclick="window.open('/join/{{ current_user_peer.token }}')">📱 查看配置</button>
+            <button class="btn btn-sm" onclick="window.open('/join/{{ current_user_peer.token }}/download')">📥 下载配置</button>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="section">
+    <div class="empty-state">
+        <p>⚠️ 你还没有绑定的 WireGuard 节点</p>
+        <p style="font-size:0.85em; color:#999;">请联系管理员为你创建节点</p>
+    </div>
+</div>
+{% endif %}
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+{% if is_admin %}
+<script>
+function showAddModal() {
+    document.getElementById('addModal').style.display = 'flex';
+    document.getElementById('peerName').focus();
+}
+
+function closeModal(id) {
+    document.getElementById(id).style.display = 'none';
+    var resultBox = document.getElementById('addResult');
+    if (resultBox) { resultBox.style.display = 'none'; resultBox.innerHTML = ''; }
+}
+
+async function addPeer(e) {
+    e.preventDefault();
+    const name = document.getElementById('peerName').value.trim();
+    const resultBox = document.getElementById('addResult');
+
+    const formData = new FormData();
+    formData.append('name', name);
+    formData.append('csrf_token', '{{ csrf_token }}');
+
+    const resp = await fetch('/api/peers/add', { method: 'POST', body: formData });
+    const data = await resp.json();
+
+    resultBox.style.display = 'block';
+    if (data.ok) {
+        resultBox.className = 'result-box result-success';
+        resultBox.innerHTML = `
+            <strong>✓ 用户 '${data.name}' 创建成功</strong><br>
+            IP: ${data.ip}<br>
+            <a href="/join/${data.token}" target="_blank">查看邀请页面 →</a>
+        `;
+        setTimeout(() => location.reload(), 2000);
+    } else {
+        resultBox.className = 'result-box result-error';
+        resultBox.textContent = '✗ ' + data.error;
+    }
+}
+
+function showInvite(name, token) {
+    document.getElementById('invitePeerName').textContent = name;
+    document.getElementById('inviteLink').value = window.location.origin + '/join/' + token;
+    document.getElementById('inviteModal').style.display = 'flex';
+}
+
+function copyInviteLink() {
+    const input = document.getElementById('inviteLink');
+    input.select();
+    document.execCommand('copy');
+    alert('已复制到剪贴板');
+}
+
+async function deletePeer(name) {
+    if (!confirm(`确定要删除用户 '${name}' 吗？此操作不可撤销。`)) return;
+
+    const formData = new FormData();
+    formData.append('csrf_token', '{{ csrf_token }}');
+    const resp = await fetch(`/api/peers/${encodeURIComponent(name)}/delete`, { method: 'POST', body: formData });
+    const data = await resp.json();
+
+    if (data.ok) {
+        const card = document.getElementById('peer-' + name);
+        if (card) card.style.opacity = '0';
+        setTimeout(() => location.reload(), 500);
+    } else {
+        alert('删除失败: ' + data.error);
+    }
+}
+
+async function runLatencyTest() {
+    const btn = document.getElementById('testBtn');
+    const resultBox = document.getElementById('testResult');
+    btn.disabled = true;
+    btn.textContent = '⏳ 测试中...';
+    resultBox.style.display = 'block';
+    resultBox.className = 'result-box';
+    resultBox.textContent = '正在测试所有节点延迟...';
+
+    try {
+        const resp = await fetch('/api/admin/test-latency');
+        const data = await resp.json();
+        if (data.ok) {
+            resultBox.className = 'result-box result-success';
+            let html = '<strong>延迟测试结果：</strong><br>';
+            for (const r of data.results) {
+                const icon = r.online ? '🟢' : '⚫';
+                const lat = r.latency_ms !== null ? `${r.latency_ms} ms` : 'N/A';
+                const method = r.method ? ` [${r.method}]` : '';
+                html += `${icon} <strong>${r.name}</strong> (${r.ip}): ${lat}${method}<br>`;
+            }
+            resultBox.innerHTML = html;
+        }
+    } catch (e) {
+        resultBox.className = 'result-box result-error';
+        resultBox.textContent = '测试失败: ' + e.message;
+    }
+    btn.disabled = false;
+    btn.textContent = '🔍 测试延迟';
+}
+
+window.onclick = function(e) {
+    if (e.target.classList.contains('modal')) {
+        e.target.style.display = 'none';
+    }
+}
+
+// ====== 网络设置 ======
+async function loadNetworkStatus() {
+    try {
+        const resp = await fetch('/api/admin/network-status');
+        const data = await resp.json();
+        if (data.ok) {
+            document.getElementById('fwdStatus').textContent = data.ip_forward ? '✅ 已开启' : '❌ 已关闭';
+            const btn = document.getElementById('btnToggleFwd');
+            btn.textContent = data.ip_forward ? '关闭 IP 转发' : '开启 IP 转发';
+            btn.className = data.ip_forward ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary';
+        }
+    } catch(e) {
+        document.getElementById('fwdStatus').textContent = '获取失败';
+    }
+}
+
+async function toggleIpForward() {
+    const enable = document.getElementById('fwdStatus').textContent.includes('已关闭');
+    if (!confirm(`确定要${enable ? '开启' : '关闭'} IP 转发吗？\n\n关闭将导致 peer 间无法通信。`)) return;
+
+    const formData = new FormData();
+    formData.append('enable', enable ? '1' : '0');
+    formData.append('csrf_token', '{{ csrf_token }}');
+
+    const resp = await fetch('/api/admin/network/ip-forward', { method: 'POST', body: formData });
+    const data = await resp.json();
+    if (data.ok) {
+        loadNetworkStatus();
+        showNetworkResult('success', `IP 转发已${enable ? '开启' : '关闭'}`);
+    } else {
+        showNetworkResult('error', data.error);
+    }
+}
+
+async function fixForward() {
+    const btn = document.getElementById('btnFixFwd');
+    btn.disabled = true;
+    btn.textContent = '⏳ 修复中...';
+    try {
+        const fixFd = new FormData();
+        fixFd.append('csrf_token', '{{ csrf_token }}');
+        const resp = await fetch('/api/admin/network/fix-forward', { method: 'POST', body: fixFd });
+        const data = await resp.json();
+        if (data.ok) {
+            let msg = '';
+            for (const r of data.results) {
+                msg += `${r.status === 'ok' ? '✅' : '❌'} ${r.step}: ${r.msg}\n`;
+            }
+            showNetworkResult('success', msg);
+        }
+    } catch(e) {
+        showNetworkResult('error', '请求失败: ' + e.message);
+    }
+    btn.disabled = false;
+    btn.textContent = '🔧 一键修复';
+    loadNetworkStatus();
+}
+
+function showNetworkResult(type, msg) {
+    const box = document.getElementById('networkResult');
+    box.style.display = 'block';
+    box.className = 'result-box ' + (type === 'success' ? 'result-success' : 'result-error');
+    box.innerHTML = msg.replace(/\n/g, '<br>');
+}
+
+async function loadNetworkDetail() {
+    const detail = document.getElementById('networkDetail');
+    detail.innerHTML = '⏳ 加载中...';
+    try {
+        const resp = await fetch('/api/admin/network-status');
+        const data = await resp.json();
+        if (data.ok) {
+            detail.innerHTML = `
+                <h4>WireGuard 接口</h4>
+                <pre class="config-box" style="font-size:0.8em; max-height:200px; overflow-y:auto;">${escapeHtml(data.wg_show)}</pre>
+                <h4>iptables FORWARD</h4>
+                <pre class="config-box" style="font-size:0.8em; max-height:150px; overflow-y:auto;">${escapeHtml(data.iptables_forward)}</pre>
+                <h4>iptables NAT</h4>
+                <pre class="config-box" style="font-size:0.8em; max-height:100px; overflow-y:auto;">${escapeHtml(data.iptables_nat)}</pre>
+                <h4>网络接口</h4>
+                <pre class="config-box" style="font-size:0.8em; max-height:150px; overflow-y:auto;">${escapeHtml(data.ip_addr)}</pre>
+            `;
+        }
+    } catch(e) {
+        detail.innerHTML = '加载失败: ' + e.message;
+    }
+}
+
+function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+}
+
+// 页面加载时获取网络状态
+loadNetworkStatus();
+
+async function loadSecurityLog() {
+    var box = document.getElementById('securityLogBox');
+    if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+    box.style.display = 'block'; box.innerHTML = '加载中...';
+    try {
+        var resp = await fetch('/api/admin/security-log');
+        var data = await resp.json();
+        if (data.ok && data.events.length) {
+            var html = '<table style="width:100%; font-size:0.8em; border-collapse:collapse;">';
+            html += '<tr><th style="padding:4px; border-bottom:1px solid var(--border);">时间</th><th style="padding:4px; border-bottom:1px solid var(--border);">类型</th><th style="padding:4px; border-bottom:1px solid var(--border);">IP</th><th style="padding:4px; border-bottom:1px solid var(--border);">详情</th></tr>';
+            for (var i = 0; i < data.events.length; i++) {
+                var e = data.events[i];
+                html += '<tr><td style="padding:3px 4px; border-bottom:1px solid var(--border);">' + e.time_str + '</td><td style="padding:3px 4px;">' + e.type + '</td><td style="padding:3px 4px;">' + e.ip + '</td><td style="padding:3px 4px;">' + (e.detail || '') + '</td></tr>';
+            }
+            html += '</table>';
+            box.innerHTML = html;
+        } else { box.innerHTML = '<p style="color:var(--text-secondary);">暂无安全事件</p>'; }
+    } catch(e) { box.innerHTML = '加载失败: ' + e.message; }
+}
+
+async function importDatabase() {
+    var fileInput = document.getElementById('importFile');
+    var resultBox = document.getElementById('dbResult');
+    if (!fileInput.files.length) {
+        alert('请选择 JSON 文件');
+        return;
+    }
+    if (!confirm('导入将覆盖当前所有数据，确定继续？')) return;
+    var formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('csrf_token', '{{ csrf_token }}');
+    resultBox.style.display = 'block';
+    resultBox.className = 'result-box';
+    resultBox.textContent = '导入中...';
+    try {
+        var resp = await fetch('/api/admin/db/import', { method: 'POST', body: formData });
+        var data = await resp.json();
+        resultBox.className = 'result-box ' + (data.ok ? 'result-success' : 'result-error');
+        resultBox.innerHTML = data.ok
+            ? '✅ 导入成功！用户: ' + data.users_count + ', Peer: ' + data.peers_count
+            : '❌ ' + (data.error || '导入失败');
+        if (data.ok) setTimeout(function() { location.reload(); }, 1500);
+    } catch(e) {
+        resultBox.className = 'result-box result-error';
+        resultBox.textContent = '请求失败: ' + e.message;
+    }
+}
+</script>
+{% endif %}
+{% endblock %}

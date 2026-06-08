@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>下载 WireGuard 客户端 - WG Panel</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .download-page { background: var(--bg); min-height: 100vh; padding: 24px; }
+        .download-container { max-width: 700px; margin: 0 auto; }
+        .download-container h1 { text-align: center; margin-bottom: 24px; }
+        .platform-tabs { display: flex; gap: 4px; margin-bottom: 20px; justify-content: center; }
+        .platform-tab {
+            padding: 10px 20px; border: 1px solid var(--border); border-radius: var(--radius);
+            background: var(--card-bg); cursor: pointer; font-size: 0.95em; transition: all 0.2s;
+        }
+        .platform-tab.active { background: var(--primary); color: white; border-color: var(--primary); }
+        .platform-panel { display: none; background: var(--card-bg); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); text-align: center; }
+        .platform-panel.active { display: block; }
+        .file-info { margin: 12px 0; color: var(--text-secondary); font-size: 0.9em; }
+        .download-btn { display: inline-block; padding: 14px 36px; background: var(--primary); color: white; border: none; border-radius: var(--radius); font-size: 1.1em; cursor: pointer; text-decoration: none; transition: all 0.2s; }
+        .download-btn:hover { background: var(--primary-dark); }
+        .download-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+        .countdown { font-size: 2em; font-weight: 700; color: var(--primary); margin: 12px 0; }
+        .countdown-box { margin: 16px 0; }
+        .official-link { display: block; margin-top: 16px; color: var(--text-secondary); font-size: 0.85em; }
+        .official-link a { color: var(--primary); }
+    </style>
+</head>
+<body class="download-page">
+    <div class="download-container">
+        <h1>📥 下载 WireGuard 客户端</h1>
+        <div class="platform-tabs">
+            <button class="platform-tab active" onclick="switchTab('android')">📱 Android</button>
+            <button class="platform-tab" onclick="switchTab('win64')">💻 Windows x64</button>
+            <button class="platform-tab" onclick="switchTab('winarm')">💻 Windows ARM64</button>
+        </div>
+
+        <div id="panel-android" class="platform-panel active">
+            <h3>Android 客户端</h3>
+            <p class="file-info">com.wireguard.android.apk (17 MB)</p>
+            <div class="countdown-box">
+                <button class="download-btn" id="btn-android" onclick="startDownload('android', '/api/download/com.wireguard.android.apk')">⬇ 下载</button>
+                <div class="countdown" id="countdown-android" style="display:none"></div>
+            </div>
+            <span class="official-link">或从 <a href="https://play.google.com/store/apps/details?id=com.wireguard.android" target="_blank">Google Play</a> / <a href="https://www.wireguard.com/install/" target="_blank">官网</a> 下载</span>
+        </div>
+
+        <div id="panel-win64" class="platform-panel">
+            <h3>Windows x64 客户端</h3>
+            <p class="file-info">wireguard-amd64.msi (3.1 MB)</p>
+            <div class="countdown-box">
+                <button class="download-btn" id="btn-win64" onclick="startDownload('win64', '/api/download/wireguard-amd64.msi')">⬇ 下载</button>
+                <div class="countdown" id="countdown-win64" style="display:none"></div>
+            </div>
+            <span class="official-link">或从 <a href="https://www.wireguard.com/install/" target="_blank">官网</a> 下载</span>
+        </div>
+
+        <div id="panel-winarm" class="platform-panel">
+            <h3>Windows ARM64 客户端</h3>
+            <p class="file-info">wireguard-arm64.msi (2.8 MB)</p>
+            <div class="countdown-box">
+                <button class="download-btn" id="btn-winarm" onclick="startDownload('winarm', '/api/download/wireguard-arm64.msi')">⬇ 下载</button>
+                <div class="countdown" id="countdown-winarm" style="display:none"></div>
+            </div>
+            <span class="official-link">或从 <a href="https://www.wireguard.com/install/" target="_blank">官网</a> 下载</span>
+        </div>
+
+        <p style="text-align:center; margin-top:24px;">
+            <a href="/login">← 返回登录</a>
+        </p>
+    </div>
+
+<script>
+function switchTab(platform) {
+    document.querySelectorAll('.platform-tab').forEach(function(t) { t.classList.remove('active'); });
+    document.querySelectorAll('.platform-panel').forEach(function(p) { p.classList.remove('active'); });
+    document.querySelector('.platform-tab[onclick*="' + platform + '"]').classList.add('active');
+    document.getElementById('panel-' + platform).classList.add('active');
+}
+
+function startDownload(platform, url) {
+    var btn = document.getElementById('btn-' + platform);
+    var countdown = document.getElementById('countdown-' + platform);
+    var sec = 5;
+    btn.style.display = 'none';
+    countdown.style.display = 'block';
+    countdown.textContent = sec + ' 秒后开始下载...';
+
+    var timer = setInterval(function() {
+        sec--;
+        countdown.textContent = sec + ' 秒后开始下载...';
+        if (sec <= 0) {
+            clearInterval(timer);
+            countdown.textContent = '下载中...';
+            window.location.href = url;
+            setTimeout(function() {
+                btn.style.display = '';
+                countdown.style.display = 'none';
+            }, 60000);
+        }
+    }, 1000);
+}
+</script>
+</body>
+</html>

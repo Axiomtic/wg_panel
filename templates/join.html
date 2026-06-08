@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% if error %}链接无效{% else %}加入网络 - {{ peer_name }}{% endif %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .join-page { background: #f0f2f5; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+        .join-card { background: white; border-radius: 12px; padding: 40px; max-width: 600px; width: 100%; box-shadow: 0 4px 24px rgba(0,0,0,0.1); text-align: center; }
+        .join-card h1 { font-size: 1.8em; margin-bottom: 8px; }
+        .join-card .subtitle { color: #666; margin-bottom: 24px; }
+        .config-box { background: #1a1a2e; color: #e0e0e0; padding: 20px; border-radius: 8px; text-align: left; font-family: monospace; font-size: 0.85em; overflow-x: auto; margin: 16px 0; white-space: pre; }
+        .qr-container { margin: 20px auto; }
+        .qr-container img { max-width: 200px; }
+        .btn-group { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 20px; }
+        .tip-box { background: #e8f5e9; border-radius: 8px; padding: 16px; margin-top: 20px; font-size: 0.9em; color: #2e7d32; }
+    </style>
+</head>
+<body class="join-page">
+    <div class="join-card">
+        {% if error %}
+            <h1>😕</h1>
+            <h2>{{ error }}</h2>
+            <p style="color:#666">请联系管理员获取新的邀请链接</p>
+            <a href="/" class="btn btn-primary" style="margin-top:16px">返回首页</a>
+        {% else %}
+            <h1>🎮 欢迎加入游戏网络！</h1>
+            <p class="subtitle">
+                <strong>{{ peer_name }}</strong>，请导入以下配置到你的 WireGuard 客户端
+            </p>
+
+            {% if config %}
+            <div class="config-box">{{ config }}</div>
+            {% endif %}
+
+            <div class="btn-group">
+                <a href="/join/{{ request.path.split('/')[-1] }}/download" class="btn btn-primary">📥 下载配置文件</a>
+                <button class="btn" onclick="copyConfig()">📋 复制配置</button>
+            </div>
+
+            <div class="tip-box">
+                <strong>💡 使用提示</strong><br>
+                1. <a href="/download" target="_blank">📥 下载 WireGuard 客户端</a>（Android / Windows）<br>
+                2. 导入配置文件（下载 .conf 文件或复制上方配置内容）<br>
+                3. 在客户端中点击连接，即可访问虚拟局域网<br>
+                4. 你的虚拟 IP 为 <strong>{{ peer_ip }}</strong>，可用于局域网联机
+            </div>
+
+            {% if session.get('logged_in') %}
+            <div class="tip-box" style="background:#e3f2fd; color:#1565c0; margin-top:12px;">
+                <strong>✅ 注册成功！</strong><br>
+                你的节点 <strong>{{ peer_name }}</strong> ({{ peer_ip }}) 已创建。<br>
+                <a href="/">前往控制台 →</a> 查看你的连接状态。
+            </div>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    <script>
+    function copyConfig() {
+        const configText = document.querySelector('.config-box').textContent;
+        navigator.clipboard.writeText(configText).then(() => {
+            alert('配置已复制到剪贴板！请在 WireGuard 客户端中导入。');
+        }).catch(() => {
+            alert('复制失败，请手动选择并复制配置文本');
+        });
+    }
+    </script>
+</body>
+</html>

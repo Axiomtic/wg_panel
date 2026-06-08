@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+static/downloads/*.apk
+static/downloads/*.msi
+*.egg-info/
+dist/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env

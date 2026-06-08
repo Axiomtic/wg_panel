@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>注册 - WG Panel</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+    <div class="login-box">
+        <h1>🎮 加入游戏网络</h1>
+        <p>注册账号，自动创建你的专属 WireGuard 节点</p>
+        <div id="msg" class="alert" style="display:none"></div>
+        <div id="step1">
+            <div class="form-group">
+                <label for="email">邮箱地址</label>
+                <input type="email" id="email" placeholder="your@email.com" required autofocus autocomplete="email">
+                <small>用于接收验证码，同时作为登录凭据</small>
+            </div>
+            <div class="form-group" id="codeGroup" style="display:none">
+                <label for="code">验证码</label>
+                <div style="display:flex; gap:8px;">
+                    <input type="text" id="code" placeholder="6位数字" maxlength="6" autocomplete="off" style="flex:1; font-size:1.2em; letter-spacing:4px;">
+                    <button type="button" class="btn btn-primary btn-sm" id="btnVerify" onclick="verifyAndNext()" style="white-space:nowrap;">下一步</button>
+                </div>
+                <small>验证码 5 分钟内有效</small>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" id="btnSend" onclick="sendCode()">发送验证码</button>
+        </div>
+        <div id="step2" style="display:none">
+            <div class="form-group">
+                <label for="username">用户名</label>
+                <input type="text" id="username" placeholder="字母、数字、中文" required autocomplete="off">
+                <small>这将作为你的 WireGuard 节点名和显示名称</small>
+            </div>
+            <div class="form-group">
+                <label for="password">设置密码</label>
+                <div class="password-wrapper">
+                    <input type="password" id="password" placeholder="至少 4 位" required minlength="4" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false">
+                    <button type="button" class="password-toggle" id="togglePwd" title="显示/隐藏密码" tabindex="-1">👁</button>
+                </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" onclick="doRegister()">注册并创建节点</button>
+        </div>
+        <p class="login-footer">
+            已有账号？<a href="/login">返回登录</a>
+        </p>
+    </div>
+
+<script>
+(function() {
+    var pwd = document.getElementById('password');
+    var btn = document.getElementById('togglePwd');
+    pwd.addEventListener('compositionstart', function() { pwd.style.imeMode = 'disabled'; });
+    pwd.addEventListener('compositionend', function() { pwd.style.imeMode = 'auto'; });
+    btn.addEventListener('mousedown', function(e) {
+        e.preventDefault(); pwd.type = 'text'; btn.textContent = '👁‍🗨';
+    });
+    btn.addEventListener('mouseup', function(e) {
+        e.preventDefault(); pwd.type = 'password'; btn.textContent = '👁';
+    });
+    btn.addEventListener('mouseleave', function(e) {
+        if (pwd.type === 'text') { pwd.type = 'password'; btn.textContent = '👁'; }
+    });
+    btn.addEventListener('touchstart', function(e) {
+        e.preventDefault(); pwd.type = 'text'; btn.textContent = '👁‍🗨';
+    });
+    btn.addEventListener('touchend', function(e) {
+        e.preventDefault(); pwd.type = 'password'; btn.textContent = '👁';
+    });
+})();
+
+var countdownTimer = null;
+var verifiedEmail = '';
+
+function showMsg(cls, text) {
+    var m = document.getElementById('msg');
+    m.style.display = 'block'; m.className = 'alert alert-' + cls; m.textContent = text;
+}
+
+async function sendCode() {
+    var email = document.getElementById('email').value.trim();
+    if (!email || email.indexOf('@') < 0) { showMsg('error', '请输入有效的邮箱地址'); return; }
+    var btn = document.getElementById('btnSend');
+    btn.disabled = true; btn.textContent = '发送中...'; document.getElementById('msg').style.display = 'none';
+    var formData = new FormData(); formData.append('email', email);
+    try {
+        var resp = await fetch('/api/send-code', { method: 'POST', body: formData });
+        var data = await resp.json();
+        if (data.ok) {
+            showMsg('success', '验证码已发送，请查收邮件');
+            document.getElementById('codeGroup').style.display = 'block';
+            var sec = 60;
+            btn.textContent = sec + '秒后可重发';
+            countdownTimer = setInterval(function() {
+                sec--;
+                if (sec <= 0) { clearInterval(countdownTimer); btn.disabled = false; btn.textContent = '重新发送验证码'; }
+                else { btn.textContent = sec + '秒后可重发'; }
+            }, 1000);
+        } else {
+            showMsg('error', data.error || '发送失败'); btn.disabled = false; btn.textContent = '发送验证码';
+        }
+    } catch(e) {
+        showMsg('error', '网络错误'); btn.disabled = false; btn.textContent = '发送验证码';
+    }
+}
+
+async function verifyAndNext() {
+    var email = document.getElementById('email').value.trim();
+    var code = document.getElementById('code').value.trim();
+    if (!code || code.length < 6) { showMsg('error', '请输入完整的验证码'); return; }
+    var formData = new FormData(); formData.append('email', email); formData.append('code', code);
+    try {
+        var resp = await fetch('/api/verify-code', { method: 'POST', body: formData });
+        var data = await resp.json();
+        if (data.ok && data.action === 'register') {
+            verifiedEmail = email;
+            document.getElementById('step1').style.display = 'none';
+            document.getElementById('step2').style.display = 'block';
+            document.getElementById('username').focus();
+        } else if (data.ok) {
+            // 已注册的用户，直接登录
+            window.location.href = '/';
+        } else {
+            showMsg('error', data.error || '验证失败');
+        }
+    } catch(e) { showMsg('error', '网络错误'); }
+}
+
+async function doRegister() {
+    var username = document.getElementById('username').value.trim();
+    var password = document.getElementById('password').value;
+    if (!username) { showMsg('error', '请输入用户名'); return; }
+    if (!/^[a-zA-Z0-9_一-鿿\-]+$/.test(username)) { showMsg('error', '用户名只能包含字母、数字、中文、下划线和连字符'); return; }
+    if (username.length < 2 || username.length > 20) { showMsg('error', '用户名长度需在 2-20 个字符之间'); return; }
+    if (password.length < 4) { showMsg('error', '密码至少 4 位'); return; }
+
+    var formData = new FormData();
+    formData.append('email', verifiedEmail);
+    formData.append('username', username);
+    formData.append('password', password);
+    formData.append('csrf_token', '{{ csrf_token }}');
+
+    try {
+        var resp = await fetch('/api/register', { method: 'POST', body: formData });
+        var data = await resp.json();
+        if (data.ok) {
+            window.location.href = data.join_url;
+        } else {
+            showMsg('error', data.error || '注册失败');
+        }
+    } catch(e) { showMsg('error', '网络错误'); }
+}
+</script>
+</body>
+</html>

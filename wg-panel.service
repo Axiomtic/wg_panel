@@ -1,0 +1,17 @@
+[Unit]
+Description=WireGuard Management Panel
+After=network.target wg-quick@wg0.service
+Wants=wg-quick@wg0.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/opt/wg-panel/venv/bin/python /opt/wg-panel/app.py --host 0.0.0.0 --port __PORT__
+WorkingDirectory=/opt/wg-panel
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

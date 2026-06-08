@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登录 - WG Panel</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+    <div class="login-box">
+        <h1>🔒 WG Panel</h1>
+        <p>WireGuard 虚拟局域网管理</p>
+        {% if error %}
+        <div class="alert alert-error">{{ error }}</div>
+        {% endif %}
+        <form method="POST" action="/login" autocomplete="off">
+            <div class="form-group">
+                <label for="username">用户名 / 邮箱</label>
+                <input type="text" id="username" name="username" placeholder="输入用户名或邮箱" required autofocus autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label for="password">密码</label>
+                <div class="password-wrapper">
+                    <input type="password" id="password" name="password" placeholder="输入密码" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+                    <button type="button" class="password-toggle" id="togglePwd" title="显示/隐藏密码" tabindex="-1">👁</button>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">登录</button>
+        </form>
+        <p class="login-footer">
+            还没有账号？<a href="/register">立即注册</a>
+        </p>
+    </div>
+
+<script>
+(function() {
+    var pwd = document.getElementById('password');
+    var btn = document.getElementById('togglePwd');
+    pwd.addEventListener('compositionstart', function() { pwd.style.imeMode = 'disabled'; });
+    pwd.addEventListener('compositionend', function() { pwd.style.imeMode = 'auto'; });
+    btn.addEventListener('mousedown', function(e) {
+        e.preventDefault(); pwd.type = 'text'; btn.textContent = '👁‍🗨';
+    });
+    btn.addEventListener('mouseup', function(e) {
+        e.preventDefault(); pwd.type = 'password'; btn.textContent = '👁';
+    });
+    btn.addEventListener('mouseleave', function(e) {
+        if (pwd.type === 'text') { pwd.type = 'password'; btn.textContent = '👁'; }
+    });
+    btn.addEventListener('touchstart', function(e) {
+        e.preventDefault(); pwd.type = 'text'; btn.textContent = '👁‍🗨';
+    });
+    btn.addEventListener('touchend', function(e) {
+        e.preventDefault(); pwd.type = 'password'; btn.textContent = '👁';
+    });
+})();
+</script>
+</body>
+</html>
