@@ -250,6 +250,12 @@ SUBNET = "10.0.0.0/24"
 SERVER_IP = "10.0.0.1"
 USERS_DB = "/opt/wg-panel/users.json"
 IP_CACHE = "/opt/wg-panel/ip_cache.json"
+DAILY_STATS_FILE = "/opt/wg-panel/daily_stats.json"
+
+# 文件写入锁（防止多线程/多进程并发写导致数据损坏）
+peers_db_lock = threading.Lock()
+users_db_lock = threading.Lock()
+daily_stats_lock = threading.Lock()
 
 # 硬编码管理员账号（密码通过环境变量 WG_ADMIN_PASSWORD 配置，默认 admin123）
 HARDCODED_ADMIN = {
@@ -304,35 +310,128 @@ def send_verification_email(email, code):
     return send_email(email, f"[WG Panel] 验证码: {code}", body)
 
 
+def load_daily_snapshot():
+    """加载上一次的流量快照"""
+    if os.path.exists(DAILY_STATS_FILE):
+        try:
+            with open(DAILY_STATS_FILE) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def save_daily_snapshot(snapshot):
+    """保存流量快照（原子写入）"""
+    os.makedirs(os.path.dirname(DAILY_STATS_FILE), exist_ok=True)
+    with daily_stats_lock:
+        safe_json_save(DAILY_STATS_FILE, snapshot, daily_stats_lock, 0o644)
+
+
 def send_daily_log():
-    """生成并发送每日网络状态日志"""
-    peers = build_peer_list()
+    """生成并发送每日网络状态日志，包含每个用户的今日流量（增量）"""
     date_str = time.strftime("%Y-%m-%d", time.localtime())
+    now = int(time.time())
+
+    # 获取当前 WireGuard 数据
+    wg_data = get_wg_data()
+    if wg_data is None:
+        return False
+
+    db = load_peers_db()
+    pubkey_to_name = {}
+    for name, info in db.items():
+        if "public_key" in info:
+            pubkey_to_name[info["public_key"]] = name
+
+    # 构建当前流量快照
+    current_snapshot = {"date": date_str, "timestamp": now, "peers": {}}
+    for p in wg_data:
+        name = pubkey_to_name.get(p["public_key"], "(未命名)")
+        current_snapshot["peers"][name] = {
+            "rx": p["rx_bytes"],
+            "tx": p["tx_bytes"],
+        }
+
+    # 加载上一次快照
+    prev_snapshot = load_daily_snapshot()
+    prev_date = prev_snapshot.get("date", "")
+    prev_peers = prev_snapshot.get("peers", {})
+
+    # 如果是同一天已经发过日志，跳过（防止重复）
+    if prev_date == date_str:
+        return False
+
+    # 计算每日增量
+    total_daily_rx = 0
+    total_daily_tx = 0
+    peer_daily_traffic = {}  # name -> {"rx": delta, "tx": delta}
+
+    for name, curr in current_snapshot["peers"].items():
+        prev = prev_peers.get(name, {})
+        prev_rx = prev.get("rx", 0)
+        prev_tx = prev.get("tx", 0)
+
+        # 如果当前值小于上次快照（WG 接口重启导致计数器归零），直接用当前值
+        daily_rx = curr["rx"] - prev_rx if curr["rx"] >= prev_rx else curr["rx"]
+        daily_tx = curr["tx"] - prev_tx if curr["tx"] >= prev_tx else curr["tx"]
+
+        peer_daily_traffic[name] = {"rx": daily_rx, "tx": daily_tx}
+        total_daily_rx += daily_rx
+        total_daily_tx += daily_tx
+
+    # 构建 peer 列表用于状态信息
+    peers = build_peer_list()
     total = len(peers)
     online = sum(1 for p in peers if p["online"])
-    total_rx = sum(p["rx_bytes"] for p in peers)
-    total_tx = sum(p["tx_bytes"] for p in peers)
+
+    # 按 IP 排序的 peer 名称列表
+    peer_names_sorted = sorted(
+        peer_daily_traffic.keys(),
+        key=lambda n: tuple(
+            int(o) for o in next(
+                (p["ip"] for p in peers if p["name"] == n), "0.0.0.0"
+            ).split(".")
+        ),
+    )
 
     lines = [
         f"WG Panel 每日网络日志 — {date_str}",
-        "=" * 40,
+        "=" * 50,
         f"总用户数: {total}  在线用户: {online}",
-        f"总下载:   {fmt_bytes(total_rx)}  总上传:   {fmt_bytes(total_tx)}",
+        f"今日总下载: {fmt_bytes(total_daily_rx)}  今日总上传: {fmt_bytes(total_daily_tx)}",
         "",
-        f"{'名称':<12} {'IP':<12} {'状态':<6} {'延迟':<10} {'下载':<12} {'上传':<12}",
-        "─" * 65,
+        f"{'名称':<12} {'IP':<12} {'状态':<6} {'延迟':<10} {'今日下载':<12} {'今日上传':<12}",
+        "─" * 70,
     ]
-    for p in peers:
-        status = "在线" if p["online"] else "离线"
-        lat = f"{p['latency_ms']} ms" if p["latency_ms"] else "N/A"
-        lines.append(f"{p['name']:<12} {p['ip']:<12} {status:<6} {lat:<10} {fmt_bytes(p['rx_bytes']):<12} {fmt_bytes(p['tx_bytes']):<12}")
 
-    now = int(time.time())
-    offline_long = [p["name"] for p in peers if not p["online"] and p["handshake_raw"] and (now - p["handshake_raw"]) > 86400]
+    for name in peer_names_sorted:
+        p = next((x for x in peers if x["name"] == name), None)
+        ip = p["ip"] if p else "-"
+        status = "在线" if (p and p["online"]) else "离线"
+        lat = f"{p['latency_ms']} ms" if (p and p["latency_ms"]) else "N/A"
+        daily = peer_daily_traffic.get(name, {"rx": 0, "tx": 0})
+        lines.append(
+            f"{name:<12} {ip:<12} {status:<6} {lat:<10} "
+            f"{fmt_bytes(daily['rx']):<12} {fmt_bytes(daily['tx']):<12}"
+        )
+
+    # 超过 24 小时离线的用户提醒
+    offline_long = [
+        p["name"] for p in peers
+        if not p["online"] and p["handshake_raw"] and (now - p["handshake_raw"]) > 86400
+    ]
     if offline_long:
         lines.append("\n⚠️ 超过 24 小时离线: " + ", ".join(offline_long))
 
-    return send_email(EMAIL_CONFIG["recipient"], f"[WG Panel] 网络日志 {date_str}", "\n".join(lines))
+    # 先保存今日快照（即使邮件发送失败也保存，避免重复发送）
+    save_daily_snapshot(current_snapshot)
+
+    return send_email(
+        EMAIL_CONFIG["recipient"],
+        f"[WG Panel] 网络日志 {date_str}",
+        "\n".join(lines),
+    )
 
 
 def daily_log_scheduler():
@@ -393,10 +492,10 @@ def load_users_db():
 
 
 def save_users_db(users):
-    """保存用户数据库"""
-    with open(USERS_DB, "w") as f:
-        json.dump(users, f, indent=2, ensure_ascii=False)
-    os.chmod(USERS_DB, 0o600)
+    """保存用户数据库（线程安全 + 原子写入）"""
+    os.makedirs(os.path.dirname(USERS_DB), exist_ok=True)
+    with users_db_lock:
+        safe_json_save(USERS_DB, users, users_db_lock, 0o600)
 
 
 def get_user_by_username(username):
@@ -422,6 +521,13 @@ def load_peers_db():
         with open(PEERS_DB) as f:
             return json.load(f)
     return {}
+
+
+def save_peers_db(db):
+    """保存 peers.json（线程安全 + 原子写入）"""
+    os.makedirs(os.path.dirname(PEERS_DB), exist_ok=True)
+    with peers_db_lock:
+        safe_json_save(PEERS_DB, db, peers_db_lock, 0o600)
 
 
 def get_wg_data():
@@ -528,6 +634,27 @@ def fmt_bytes(b):
         return f"{b / 1048576:.1f} MiB"
     else:
         return f"{b / 1073741824:.2f} GiB"
+
+
+def safe_json_save(filepath, data, lock, mode=0o600):
+    """
+    原子写入 JSON 文件：先写临时文件，再 os.replace 原子替换。
+    避免进程崩溃时文件损坏，也避免其他读者读到不完整的文件。
+    """
+    import tempfile
+    dir_path = os.path.dirname(filepath)
+    fd, tmp_path = tempfile.mkstemp(dir=dir_path, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, filepath)  # 原子替换 (Linux)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+        raise
 
 
 def get_next_ip():
@@ -871,8 +998,7 @@ def api_register():
         token = secrets.token_urlsafe(9)
         db = load_peers_db()
         db[username] = {"ip": next_ip, "public_key": public_key, "private_key": private_key, "token": token, "created_at": int(time.time())}
-        with open(PEERS_DB, "w") as f:
-            json.dump(db, f, indent=2, ensure_ascii=False)
+        save_peers_db(db)
         users[username] = {
             "username": username, "email": email,
             "password_hash": hashlib.sha256(password.encode()).hexdigest(),
@@ -959,8 +1085,7 @@ def register():
                             "token": token,
                             "created_at": int(time.time()),
                         }
-                        with open(PEERS_DB, "w") as f:
-                            json.dump(db, f, indent=2, ensure_ascii=False)
+                        save_peers_db(db)
 
                         # 创建用户账户
                         users[username] = {
@@ -1134,8 +1259,7 @@ def api_add_peer():
         "token": token,
         "created_at": int(time.time()),
     }
-    with open(PEERS_DB, "w") as f:
-        json.dump(db, f, indent=2, ensure_ascii=False)
+    save_peers_db(db)
 
     return jsonify({
         "ok": True,
@@ -1175,8 +1299,7 @@ def api_delete_peer(name):
 
     # 从数据库移除
     del db[name]
-    with open(PEERS_DB, "w") as f:
-        json.dump(db, f, indent=2, ensure_ascii=False)
+    save_peers_db(db)
 
     return jsonify({"ok": True})
 
@@ -1195,8 +1318,7 @@ def api_new_token(name):
 
     token = secrets.token_urlsafe(9)
     db[name]["token"] = token
-    with open(PEERS_DB, "w") as f:
-        json.dump(db, f, indent=2, ensure_ascii=False)
+    save_peers_db(db)
 
     return jsonify({"ok": True, "token": token, "join_url": f"/join/{token}"})
 
@@ -1225,6 +1347,21 @@ def generate_peer_config(peer_name):
 
     private_key = info.get("private_key", "")
     ip = info.get("ip", "")
+
+    # 如果 peers.json 中的 private_key 丢失，尝试从密钥文件恢复
+    if not private_key:
+        key_file = f"{WG_DIR}/{peer_name}_private.key"
+        if os.path.exists(key_file):
+            try:
+                with open(key_file) as f:
+                    recovered_key = f.read().strip()
+                if recovered_key:
+                    private_key = recovered_key
+                    # 恢复到 peers.json，防止后续再次丢失
+                    db[peer_name]["private_key"] = recovered_key
+                    save_peers_db(db)
+            except Exception:
+                pass
 
     return f"""[Interface]
 PrivateKey = {private_key}
@@ -1520,6 +1657,7 @@ def api_db_import():
     if not isinstance(data["users"], dict) or not isinstance(data["peers"], dict):
         return jsonify({"error": "users 和 peers 必须是对象"}), 400
     ips = set()
+    missing_private_keys = []
     for name, p in data["peers"].items():
         if not isinstance(p, dict) or "ip" not in p:
             return jsonify({"error": f"peer '{name}' 数据格式错误"}), 400
@@ -1529,13 +1667,34 @@ def api_db_import():
         if ip in ips:
             return jsonify({"error": f"IP '{ip}' 重复"}), 400
         ips.add(ip)
-    with open(USERS_DB, "w") as f:
-        json.dump(data["users"], f, indent=2, ensure_ascii=False)
-    os.chmod(USERS_DB, 0o600)
-    with open(PEERS_DB, "w") as f:
-        json.dump(data["peers"], f, indent=2, ensure_ascii=False)
-    os.chmod(PEERS_DB, 0o600)
-    return jsonify({"ok": True, "users_count": len(data["users"]), "peers_count": len(data["peers"])})
+        # 检查 private_key 是否缺失
+        if not p.get("private_key"):
+            missing_private_keys.append(name)
+    # 如果有缺失 private_key 的 peer，尝试从密钥文件恢复
+    warnings = []
+    for name in missing_private_keys:
+        key_file = f"{WG_DIR}/{name}_private.key"
+        if os.path.exists(key_file):
+            try:
+                with open(key_file) as f:
+                    recovered_key = f.read().strip()
+                if recovered_key:
+                    data["peers"][name]["private_key"] = recovered_key
+                    warnings.append(f"'{name}' 的 private_key 已从密钥文件恢复")
+                else:
+                    warnings.append(f"'{name}' 的 private_key 密钥文件为空，请手动修复")
+            except Exception:
+                warnings.append(f"'{name}' 缺少 private_key 且无法从密钥文件恢复")
+        else:
+            warnings.append(f"'{name}' 缺少 private_key，密钥文件也不存在，请手动重新生成")
+    with users_db_lock:
+        safe_json_save(USERS_DB, data["users"], users_db_lock, 0o600)
+    with peers_db_lock:
+        safe_json_save(PEERS_DB, data["peers"], peers_db_lock, 0o600)
+    result = {"ok": True, "users_count": len(data["users"]), "peers_count": len(data["peers"])}
+    if warnings:
+        result["warnings"] = warnings
+    return jsonify(result)
 
 
 @app.route("/api/admin/db/edit", methods=["POST"])
@@ -1583,8 +1742,7 @@ def api_db_edit():
                 except subprocess.CalledProcessError as e:
                     return jsonify({"error": f"WireGuard 同步失败: {e}"}), 500
             db[name]["ip"] = value
-        with open(PEERS_DB, "w") as f:
-            json.dump(db, f, indent=2, ensure_ascii=False)
+        save_peers_db(db)
     return jsonify({"ok": True, "type": db_type, "name": name, "field": field, "value": value})
 
 
